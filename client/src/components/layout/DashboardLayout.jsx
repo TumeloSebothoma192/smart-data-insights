@@ -10,7 +10,7 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext.jsx';
+import { isDemoUser, useAuth } from '../../context/AuthContext.jsx';
 
 const navItems = [
   { to: '/dashboard', label: 'Command Center', icon: LayoutDashboard, end: true },
@@ -76,6 +76,12 @@ export default function DashboardLayout() {
       </aside>
 
       <main className="flex-1 p-4 lg:p-8 overflow-x-hidden">
+        {isDemoUser(user) && (
+          <div role="note" className="mb-6 rounded-2xl border border-cyan-300/30 bg-cyan-300/10 px-4 py-3 text-sm text-cyan-50 flex flex-wrap items-center justify-between gap-3">
+            <span>Private demo account with a sample dataset ready. Upload your own data too: it stays yours and is deleted after 24 hours.</span>
+            <button onClick={() => { logout(); navigate('/register'); }} className="btn-ghost text-xs">Create a real account</button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>
