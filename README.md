@@ -2,9 +2,18 @@
 
 **Case study:** [tumelosebothoma.vercel.app/projects/smart-data-insights](https://tumelosebothoma.vercel.app/projects/smart-data-insights) · **Portfolio:** [tumelosebothoma.vercel.app](https://tumelosebothoma.vercel.app)
 
-Portfolio-ready full-stack Data Science and Machine Learning dashboard.
+**[Try the live demo](https://smart-data-insights.vercel.app/demo)**: one click, no sign-up. You get a private account with a sample student-results dataset, deleted after 24 hours.
 
-Upload CSV, Excel, or JSON data, process it with Python, save metadata through Node.js, and explore the results in a React dashboard.
+![Smart Data Insights landing page](client/public/og-image.jpg)
+
+A full-stack data science dashboard. Upload a CSV, Excel or JSON file and it:
+
+- **Cleans and types** the columns (Python + Pandas)
+- **Explores** it automatically: distributions, missing values, correlations
+- **Trains a model** on the column you pick: random forest, decision tree, linear or logistic regression (scikit-learn)
+- **Predicts** from new values with the model you just trained
+
+Each user's datasets and models are private to their account. The API checks ownership on every request, and the Python service only accepts calls from the API.
 
 ## Stack
 
