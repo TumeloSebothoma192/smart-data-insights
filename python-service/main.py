@@ -8,12 +8,17 @@ import os
 app = FastAPI(title='Smart Insights Python ML Service', version='1.0.0')
 # Only the Node API calls this service; browsers never do, so no CORS is needed.
 INTERNAL_TOKEN = os.environ.get('INTERNAL_TOKEN', '')
+# Render sets RENDER; REQUIRE_INTERNAL_TOKEN=1 forces the same elsewhere. Local development stays open.
+REQUIRE_TOKEN = bool(os.environ.get('RENDER')) or os.environ.get('REQUIRE_INTERNAL_TOKEN', '').lower() in ('1', 'true', 'yes')
 
 
 @app.middleware('http')
 async def require_internal_token(request: Request, call_next):
     # When hosted with a public URL (e.g. Render free tier), only callers holding the shared
     # token (the Node API) may use the /api routes. Health checks stay open.
+    if request.url.path.startswith('/api') and not INTERNAL_TOKEN and REQUIRE_TOKEN:
+        # deployed with no token configured: refuse rather than serve the internet
+        return JSONResponse({'detail': 'INTERNAL_TOKEN is not configured'}, status_code=503)
     if INTERNAL_TOKEN and request.url.path.startswith('/api'):
         given = request.headers.get('x-internal-token', '')
         if not hmac.compare_digest(given, INTERNAL_TOKEN):
