@@ -261,6 +261,7 @@ export default function InsightsPage() {
             {generating ? 'Generating...' : 'Refresh feedback'}
           </button>
           <button onClick={downloadReport} className="btn-ghost inline-flex items-center gap-2"><Download className="w-4 h-4" /> Export TXT</button>
+          <button onClick={() => window.print()} className="btn-ghost inline-flex items-center gap-2 print:hidden"><Download className="w-4 h-4" /> Save as PDF</button>
         </div>
       </header>
 

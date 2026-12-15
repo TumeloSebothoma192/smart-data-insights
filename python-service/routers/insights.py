@@ -58,7 +58,8 @@ async def generate(req: InsightsRequest):
         top = category_metrics[0]
         if top.get('points'):
             best = top['points'][0]
-            trends.append(f"{top['category_column']} is a strong reporting dimension. The leading segment is {best['name']} with value {best['value']}.")
+            label = 'records' if top.get('mode') == 'count' else f"{'total' if top.get('mode') == 'sum' else 'average'} {top.get('metric_column')}"
+            trends.append(f"By {top['category_column']}, {best['name']} leads with {best['value']:,} {label}." if isinstance(best['value'], (int, float)) else f"By {top['category_column']}, {best['name']} leads.")
 
     if correlation.get('columns') and correlation.get('matrix'):
         cols_list = correlation['columns']
@@ -71,10 +72,10 @@ async def generate(req: InsightsRequest):
                     continue
                 if strongest is None or abs(value) > abs(strongest[2]):
                     strongest = (cols_list[i], cols_list[j], value)
-        if strongest:
+        if strongest and abs(strongest[2]) < 0.95:
             trends.append(f"The strongest numeric relationship is {strongest[0]} versus {strongest[1]} with correlation {strongest[2]}.")
 
-    risks = []
+    risks = list(analysis.get('data_warnings', []))
     if missing_rate >= 5:
         risks.append(f"Missing data rate is {missing_rate}%. Clean or impute missing values before final reporting or ML training.")
     elif missing_total > 0:
@@ -92,14 +93,14 @@ async def generate(req: InsightsRequest):
     recommendations = [
         reporter.get('recommendation') or 'Choose a target column, then let the ML Lab decide whether the problem is classification, regression, or clustering.',
         'Use Charts to inspect trends and category breakdowns before training a model.',
-        'Use the exported report as your SDLC evidence: analysis output, risks, recommendation, and next action.',
+        'Export the report to share the findings, the risks and the next step with your team.',
     ]
     if numeric:
         recommendations.append('For ML, start with Random Forest because it handles mixed patterns well and provides feature importance.')
     if missing_total > 0:
         recommendations.append('Apply median imputation for numeric columns and mode imputation for categorical columns before production use.')
     if categorical:
-        recommendations.append('Use category breakdowns to explain business/user segments in your dashboard presentation.')
+        recommendations.append(f"Compare groups with the category breakdowns (for example by {categorical[0]}) before drawing conclusions about the whole dataset.")
 
     if st:
         money = lambda v: 'n/a' if v is None else f"R{v:,.0f}"

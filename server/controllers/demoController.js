@@ -38,12 +38,12 @@ exports.demoLogin = async (req, res) => {
       password: crypto.randomBytes(24).toString('hex'), // never shown; the account is reached only through this token
     });
     const data = fs.readFileSync(SAMPLE);
-    await Dataset.create({
-      userId: user._id, name: 'Sample: student results', originalName: 'sample_students.csv',
+    const dataset = await Dataset.create({
+      userId: user._id, name: 'Sample: student results (synthetic, 400 learners)', originalName: 'sample_students.csv',
       fileType: 'csv', fileData: data, fileSize: data.length, tags: ['sample', 'demo'],
     });
     const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: `${DEMO_TTL_HOURS}h` });
-    res.status(201).json({ success: true, token, user: { ...user, demo: true } });
+    res.status(201).json({ success: true, token, user: { ...user, demo: true }, datasetId: dataset._id });
   } catch (e) {
     res.status(500).json({ success: false, message: 'Could not start the demo. Please try again.' });
   }

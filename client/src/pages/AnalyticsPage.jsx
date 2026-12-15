@@ -124,10 +124,11 @@ export default function AnalyticsPage() {
     return d.counts.map((count, i) => ({ range: `${fmt(d.bins[i])}–${fmt(d.bins[i + 1])}`, count }));
   }, [analysis, selectedMetric]);
 
-  const categoryData = useMemo(() => {
-    const chart = analysis?.category_metrics?.find((x) => x.category_column === selectedCategory) || analysis?.category_metrics?.[0];
-    return chart?.points || [];
-  }, [analysis, selectedCategory]);
+  const categoryChart = useMemo(
+    () => analysis?.category_metrics?.find((x) => x.category_column === selectedCategory) || analysis?.category_metrics?.[0],
+    [analysis, selectedCategory],
+  );
+  const categoryData = categoryChart?.points || [];
 
   const pieData = useMemo(() => {
     const dist = analysis?.category_distributions?.[selectedCategory];
@@ -222,7 +223,7 @@ export default function AnalyticsPage() {
       </div>
 
       <div className="grid xl:grid-cols-2 gap-6">
-        <Panel title="Category Breakdown" subtitle="Ranks segments by count or first numeric metric">
+        <Panel title="Category Breakdown" subtitle={categoryChart ? (categoryChart.mode === 'count' ? 'Records in each segment' : `${categoryChart.mode === 'sum' ? 'Total' : 'Average'} ${categoryChart.metric_column} per segment`) : 'Ranks segments'}>
           <div className="h-[310px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={categoryData} layout="vertical" margin={{ left: 25, right: 25 }}>

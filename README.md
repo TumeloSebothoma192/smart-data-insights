@@ -6,6 +6,17 @@
 
 ![Smart Data Insights landing page](client/public/og-image.jpg)
 
+## At a glance
+
+| | |
+|---|---|
+| **Who it's for** | People with a spreadsheet and a question but no data scientist: a teacher with class marks, a small business with a sales export |
+| **The problem** | Most dashboard tools chart your data, but none tell you when a model is fooling you with an ID column or a feature that already contains the answer |
+| **What I built** | All of it, solo: React dashboard, Node API, Python analysis and ML service, deployment |
+| **Result so far** | Live one-click demo that opens a finished report; ID and leakage checks keep scores honest; tests in CI |
+| **Next** | Plain-language reasons for each prediction, cross-validated scores, an at-risk learner report |
+| **60-second walkthrough** | _Coming soon: add the video link here_ |
+
 A full-stack data science dashboard. Upload a CSV, Excel or JSON file and it:
 
 - **Cleans and types** the columns (Python + Pandas)
@@ -67,13 +78,24 @@ npm run dev
 
 ## Demo Workflow
 
+The one-click demo analyses the sample for you and opens the report. To do it by hand:
+
 1. Create an account.
-2. Upload `database/sample_students.csv`.
-3. Open the dataset and click **Analyze Dataset**.
+2. Upload `database/sample_students.csv`: 400 synthetic learners, made by `database/make_sample.py` (no real people).
+3. Open the dataset and click **Analyze & open report**.
 4. View analytics charts.
-5. Train an ML model using `passed` as the target column.
-6. Generate insights.
-7. Make predictions from the trained model.
+5. Train an ML model using `passed` as the target column. The ML Lab leaves out `student_id` (an ID) and `final_score` (pass/fail is decided from it), and says why.
+6. Make predictions from the trained model.
+
+## Keeping results honest
+
+Dashboards that report a near-perfect model are often fooled by their own data. This one checks for that:
+
+- **ID columns** (one unique value per row) are kept out of correlations, charts and models.
+- **Near-duplicate measures** (|r| ≥ 0.95) are reported as a risk, not as the main finding.
+- **Target leakage**: a feature that gives the answer away (|r| ≥ 0.95 with a numeric target, or a single cut-off that predicts a category 99% of the time) is left out of training. If you pick it yourself it is kept, with a warning.
+
+Tests: `cd python-service && pip install -r requirements.txt pytest httpx && python -m pytest`. CI runs them, plus the web build, on every push.
 
 ## Project Structure
 

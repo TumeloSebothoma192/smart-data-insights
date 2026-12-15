@@ -1,8 +1,11 @@
+import re
+
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 import numpy as np
 import pandas as pd
 from services.statement import detect_and_analyze, reporter_overrides
 from services.data_loader import UnreadableFile, load_dataframe, clean_dataframe, get_column_types, safe
+from services.quality import NEAR_DUPLICATE, id_columns, near_duplicate_pairs
 
 router = APIRouter()
 
@@ -34,19 +37,35 @@ def _build_time_series(df, numeric_cols):
     }
 
 
+ADDITIVE = re.compile(r'amount|sales|revenue|income|spend|cost|price|total|qty|quantity|units|count|value', re.I)
+AVERAGED = re.compile(r'score|mark|grade|rate|avg|average|mean|percent|pct|age|rating|attendance|hours', re.I)
+
+
+def _pick_metric(numeric_cols):
+    """The measure to break down by category, and whether adding it up makes sense."""
+    for c in numeric_cols:
+        if ADDITIVE.search(str(c)) and not AVERAGED.search(str(c)):
+            return c, 'sum'
+    for c in reversed(numeric_cols):  # outcome columns (final_score, total) tend to come last
+        if AVERAGED.search(str(c)):
+            return c, 'mean'
+    return numeric_cols[-1], 'mean'
+
+
 def _build_category_metrics(df, categorical_cols, numeric_cols):
     charts = []
     for cat_col in categorical_cols[:4]:
         if numeric_cols:
-            metric = numeric_cols[0]
+            metric, mode = _pick_metric(numeric_cols)
             tmp = df[[cat_col, metric]].copy()
             tmp[metric] = pd.to_numeric(tmp[metric], errors='coerce')
             tmp = tmp.dropna(subset=[cat_col])
-            grouped = tmp.groupby(cat_col)[metric].sum().sort_values(ascending=False).head(10)
+            agg = tmp.groupby(cat_col)[metric]
+            grouped = (agg.sum() if mode == 'sum' else agg.mean().round(1)).sort_values(ascending=False).head(10)
             charts.append({
                 'category_column': cat_col,
                 'metric_column': metric,
-                'mode': 'sum',
+                'mode': mode,
                 'points': [{'name': str(idx), 'value': safe(val)} for idx, val in grouped.items()]
             })
         else:
@@ -97,6 +116,7 @@ def process_dataset(file: UploadFile = File(...), file_type: str = Form(...)):
         col_types = get_column_types(df)
         numeric = [c for c, t in col_types.items() if t == 'numeric']
         categorical = [c for c, t in col_types.items() if t == 'categorical']
+        ids = id_columns(df)
 
         missing = df.isnull().sum()
         miss_pct = (missing / max(len(df), 1) * 100).round(2)
@@ -117,8 +137,9 @@ def process_dataset(file: UploadFile = File(...), file_type: str = Form(...)):
             category_distributions[c] = {'labels': [str(x) for x in vc.index.tolist()], 'values': [int(x) for x in vc.values.tolist()]}
 
         corr = {}
-        if len(numeric) > 1:
-            cols = numeric[:15]
+        measures = [c for c in numeric if c not in ids]  # an ID number correlates with nothing meaningful
+        if len(measures) > 1:
+            cols = measures[:15]
             m = df[cols].apply(pd.to_numeric, errors='coerce').corr().round(3)
             corr = {'columns': cols, 'matrix': m.replace({np.nan: None}).values.tolist()}
 
@@ -140,17 +161,36 @@ def process_dataset(file: UploadFile = File(...), file_type: str = Form(...)):
         if df.shape[0] == 0 or df.shape[1] == 0:
             quality_score = 0  # nothing to analyse is not 'Excellent'
         strongest = _strong_correlation(corr)
+        duplicates_of = near_duplicate_pairs(corr)
+        data_warnings = []
+        if ids:
+            data_warnings.append(f"{', '.join(ids)} {'is an ID' if len(ids) == 1 else 'are IDs'}: one unique value per row. "
+                                 "The ML Lab leaves ID columns out of models.")
+        duplicate_warnings = []
+        for p in duplicates_of[:3]:
+            duplicate_warnings.append(f"{p['a']} and {p['b']} move almost in lockstep (r = {p['value']}). They probably measure the same thing; "
+                                 f"if one of them is your target, leave the other out or the model will look better than it is.")
+        data_warnings += duplicate_warnings
+        if strongest and abs(strongest['value']) >= NEAR_DUPLICATE:
+            main_finding = (f"{strongest['a']} and {strongest['b']} are nearly the same measure (r = {strongest['value']}), "
+                            "so that relationship is not a discovery. Look at the next-strongest pairs in the correlation chart.")
+        elif strongest:
+            main_finding = f"The strongest numeric relationship is between {strongest['a']} and {strongest['b']} with correlation {strongest['value']}."
+        else:
+            main_finding = None
 
         reporter = {
             'quality_score': quality_score,
             'dataset_health': 'Excellent' if quality_score >= 90 else 'Good' if quality_score >= 75 else 'Needs cleaning' if quality_score >= 55 else 'High risk',
             'headline': f"The dataset contains {df.shape[0]:,} records, {df.shape[1]} columns, and a data quality score of {quality_score}%.",
             'main_finding': (
-                f"The strongest numeric relationship is between {strongest['a']} and {strongest['b']} with correlation {strongest['value']}."
-                if strongest else
+                main_finding
+                if main_finding else
                 (f"The dashboard found {len(categorical)} categorical segment(s) and {len(numeric)} numeric metric(s) for analysis." if categorical or numeric else "The file loaded successfully, but it has limited analytical columns.")
             ),
             'risk': (
+                duplicate_warnings[0]
+                if duplicate_warnings else
                 f"Missing values affect {missing_rate}% of all cells. Clean or impute them before training a model."
                 if missing_total else
                 (f"There are {duplicate_rows} duplicated records. Remove duplicates before final reporting." if duplicate_rows else
@@ -187,9 +227,12 @@ def process_dataset(file: UploadFile = File(...), file_type: str = Form(...)):
             'correlation': corr,
             'distributions': distributions,
             'time_series': _build_time_series(df, numeric),
-            'category_metrics': _build_category_metrics(df, categorical, numeric),
-            'scatter': _build_scatter(df, numeric),
+            'category_metrics': _build_category_metrics(df, [c for c in categorical if c not in ids], measures),
+            'scatter': _build_scatter(df, measures),
             'reporter': reporter,
+            'id_columns': ids,
+            'near_duplicates': duplicates_of,
+            'data_warnings': data_warnings,
             'preview': preview,
             'dtypes': {c: str(dt) for c, dt in df.dtypes.items()}
         }
