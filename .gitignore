@@ -9,3 +9,6 @@ server/uploads/
 python-service/saved_models/
 tests/stress/*.csv
 tests/stress/*.json
+
+# Models saved by the ML service or the tests
+saved_models/

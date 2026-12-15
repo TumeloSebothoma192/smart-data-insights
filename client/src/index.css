@@ -222,3 +222,12 @@ select:focus-visible {
 .text-cyan { color: rgb(103, 232, 249); }
 .bg-cyan { background: rgb(34, 211, 238); }
 .text-ink { color: #050914; }
+
+/* "Save as PDF" prints the report alone, dark text on white, without the app chrome. */
+@media print {
+  aside, .print\:hidden, button { display: none !important; }
+  body, .min-h-screen { background: #fff !important; color: #111 !important; }
+  .glass-card, [class*="bg-white/"] { background: #fff !important; border-color: #ccc !important; box-shadow: none !important; color: #111 !important; }
+  [class*="text-white"] { color: #222 !important; }
+  main { padding: 0 !important; margin: 0 !important; }
+}

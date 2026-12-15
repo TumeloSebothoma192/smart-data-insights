@@ -102,3 +102,30 @@ def test_report_wording_is_for_users_not_coursework(sample_bytes):
     text = ' '.join(rep['summary'] + rep['trends'] + rep['risks'] + rep['recommendations'])
     assert 'SDLC' not in text and 'presentation' not in text
     assert any('student_id is an ID' in r for r in rep['risks'])
+
+
+def test_scores_are_cross_validated(sample_bytes):
+    m = post_csv('/api/train', sample_bytes, target_column='passed').json()['metrics']
+    assert m['cv_folds'] == 5 and 0.6 < m['cv_accuracy_mean'] < 0.99 and m['cv_accuracy_std'] < 0.1
+    r = post_csv('/api/train', sample_bytes, target_column='final_score').json()['metrics']
+    assert 'cv_r2_mean' in r
+
+
+def test_watch_list_names_rows_by_id_with_reasons(sample_bytes):
+    w = post_csv('/api/train', sample_bytes, target_column='passed').json()['metrics']['watch_list']
+    assert w['outcome'] == 'no' and w['id_column'] == 'student_id' and len(w['rows']) == 10
+    chances = [r['chance'] for r in w['rows']]
+    assert chances == sorted(chances, reverse=True)
+    assert all(r['reasons'] and 'typical' in r['reasons'][0] for r in w['rows'])
+    # most of the flagged learners really did fail: the list is useful, not random
+    assert sum(r['actual'] == 'no' for r in w['rows']) >= 8
+
+
+def test_prediction_explains_itself_and_fills_blanks_with_typical_values(sample_bytes):
+    t = post_csv('/api/train', sample_bytes, target_column='passed').json()
+    base = {'model_path': t['model_path'], 'feature_columns': t['feature_columns'], 'problem_type': t['problem_type']}
+    weak = client.post('/api/predict', json={**base, 'input_data': {'study_hours': 2, 'attendance': 45, 'assignments_avg': 30, 'quiz_avg': 28}}).json()
+    assert weak['prediction'] == 'no' and 0.5 < weak['confidence'] <= 1
+    assert any('assignments_avg is 30' in r for r in weak['reasons'])
+    typical = client.post('/api/predict', json={**base, 'input_data': {}}).json()
+    assert typical['prediction'] == 'yes'  # an all-typical learner passes; blanks are not zeros
