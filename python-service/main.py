@@ -5,7 +5,10 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from routers import process, train, predict, insights
 import os
-app = FastAPI(title='Smart Insights Python ML Service', version='1.0.0')
+# Interactive docs map every endpoint for anyone who finds the URL: local development only.
+_DEPLOYED = bool(os.environ.get('RENDER')) or os.environ.get('REQUIRE_INTERNAL_TOKEN', '').lower() in ('1', 'true', 'yes')
+_docs = {'docs_url': None, 'redoc_url': None, 'openapi_url': None} if _DEPLOYED else {}
+app = FastAPI(title='Smart Insights Python ML Service', version='1.0.0', **_docs)
 # Only the Node API calls this service; browsers never do, so no CORS is needed.
 INTERNAL_TOKEN = os.environ.get('INTERNAL_TOKEN', '')
 # Render sets RENDER; REQUIRE_INTERNAL_TOKEN=1 forces the same elsewhere. Local development stays open.
