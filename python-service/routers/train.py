@@ -15,6 +15,7 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from services.data_loader import UnreadableFile, clean_dataframe, is_text, load_dataframe
+from services.quality import id_columns, leakage_features
 
 router = APIRouter()
 MODELS_DIR = 'saved_models'
@@ -103,8 +104,16 @@ def train_model(
                 raise HTTPException(status_code=400, detail=f'"{target}" has only one value, so there is nothing to classify.')
             if problem == 'classification' and not target_is_text and y_raw.nunique() > 20:
                 raise HTTPException(status_code=400, detail=f'"{target}" has too many distinct numeric values for classification: use a regression algorithm.')
-        feats = json.loads(feature_columns) if feature_columns else [c for c in df.columns if c != target]
-        feats = [c for c in feats if c in df.columns and c != target][:20]
+        chosen = bool(feature_columns)
+        feats = json.loads(feature_columns) if chosen else [c for c in df.columns if c != target]
+        feats = [c for c in feats if c in df.columns and c != target]
+        # ID columns and features that give the target away make a model look perfect and fail on new data.
+        # Left out automatically unless the user picked the features themselves; then they are only flagged.
+        excluded = {c: 'an ID: it names the row and says nothing about it' for c in id_columns(df) if c in feats}
+        excluded.update(leakage_features(df, target, [c for c in feats if c not in excluded]))
+        if not chosen:
+            feats = [c for c in feats if c not in excluded]
+        feats = feats[:20]
         if not feats:
             raise HTTPException(status_code=400, detail='No usable feature columns.')
         X, y, enc, te = prep(df, feats, target)
@@ -159,6 +168,10 @@ def train_model(
             metrics['warning'] = 'The model explains almost none of the variation in the target: its predictions are close to guessing the average.'
         if len(df) < 50:
             metrics['warning'] = f'Only {len(df)} rows: too few for reliable results.'
+        if excluded:
+            metrics['excluded_features'] = [{'column': c, 'reason': r, 'used': c in feats} for c, r in excluded.items()]
+            if chosen and any(c in feats for c in excluded):
+                metrics['warning'] = 'Some chosen features give the answer away (see below), so this score is likely too good to be true.'
         model_id = f'{uuid.uuid4()}.joblib'
         joblib.dump(
             {'model': model, 'scaler': scaler, 'encoders': enc, 'target_encoder': te, 'feature_columns': feats, 'problem_type': problem},

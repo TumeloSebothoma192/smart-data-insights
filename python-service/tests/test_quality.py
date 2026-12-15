@@ -1,0 +1,104 @@
+"""The checks that keep reports and models honest, plus the endpoints that use them."""
+import io
+import os
+
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from main import app
+from services.quality import id_columns, leakage_features, near_duplicate_pairs
+
+SAMPLE = os.path.join(os.path.dirname(__file__), '..', '..', 'database', 'sample_students.csv')
+client = TestClient(app)
+
+
+def post_csv(path, csv_bytes, **form):
+    return client.post(path, files={'file': ('data.csv', io.BytesIO(csv_bytes), 'text/csv')}, data={'file_type': 'csv', **form})
+
+
+@pytest.fixture(scope='module')
+def sample_bytes():
+    with open(SAMPLE, 'rb') as f:
+        return f.read()
+
+
+def test_id_columns_found_by_name_and_by_row_counter():
+    df = pd.DataFrame({
+        'student_id': [f's{i}' for i in range(20)],
+        'row': range(1, 21),
+        'score': np.linspace(40, 90, 20).round(),
+        'course': ['a', 'b'] * 10,
+    })
+    assert id_columns(df) == ['student_id', 'row']
+
+
+def test_unique_measurement_is_not_an_id():
+    df = pd.DataFrame({'income': np.random.default_rng(1).normal(20000, 5000, 30).round(2)})
+    assert id_columns(df) == []
+
+
+def test_near_duplicates_only_above_threshold():
+    corr = {'columns': ['a', 'b', 'c'], 'matrix': [[1, 0.97, 0.4], [0.97, 1, 0.5], [0.4, 0.5, 1]]}
+    assert near_duplicate_pairs(corr) == [{'a': 'a', 'b': 'b', 'value': 0.97}]
+
+
+def test_pass_fail_leaks_from_final_score_but_not_from_study_hours():
+    df = pd.read_csv(SAMPLE)
+    leaks = leakage_features(df, 'passed', ['study_hours', 'attendance', 'final_score', 'quiz_avg'])
+    assert list(leaks) == ['final_score']
+
+
+def test_numeric_target_leakage_by_correlation():
+    rng = np.random.default_rng(3)
+    x = rng.normal(50, 10, 200)
+    df = pd.DataFrame({'total': x, 'total_copy': x * 1.01 + 1, 'other': rng.normal(0, 1, 200)})
+    assert list(leakage_features(df, 'total', ['total_copy', 'other'])) == ['total_copy']
+
+
+def test_process_keeps_ids_out_of_correlations_and_charts(sample_bytes):
+    r = post_csv('/api/process', sample_bytes)
+    assert r.status_code == 200
+    a = r.json()
+    assert a['id_columns'] == ['student_id']
+    assert 'student_id' not in a['correlation']['columns']
+    chart = a['category_metrics'][0]
+    assert chart['metric_column'] != 'student_id' and chart['mode'] == 'mean'
+
+
+def test_process_calls_a_near_duplicate_pair_out_instead_of_praising_it():
+    rng = np.random.default_rng(7)
+    a = rng.normal(60, 12, 100)
+    df = pd.DataFrame({'assignments_avg': a.round(1), 'final_score': (a * 0.98 + 2).round(1), 'age': rng.integers(18, 26, 100)})
+    r = post_csv('/api/process', df.to_csv(index=False).encode())
+    rep = r.json()['reporter']
+    assert 'nearly the same measure' in rep['main_finding']
+    assert 'lockstep' in rep['risk']
+
+
+def test_training_on_passed_leaves_out_the_id_and_the_leaking_score(sample_bytes):
+    r = post_csv('/api/train', sample_bytes, target_column='passed')
+    assert r.status_code == 200
+    body = r.json()
+    assert 'student_id' not in body['feature_columns']
+    assert 'final_score' not in body['feature_columns']
+    excluded = {f['column']: f for f in body['metrics']['excluded_features']}
+    assert set(excluded) == {'student_id', 'final_score'} and not any(f['used'] for f in excluded.values())
+    assert 0.6 < body['metrics']['accuracy'] < 0.99  # honest, not a suspicious 100%
+
+
+def test_features_chosen_by_hand_are_kept_but_flagged(sample_bytes):
+    r = post_csv('/api/train', sample_bytes, target_column='passed', feature_columns='["final_score", "study_hours"]')
+    body = r.json()
+    assert body['feature_columns'] == ['final_score', 'study_hours']
+    assert body['metrics']['excluded_features'][0]['used'] is True
+    assert 'too good to be true' in body['metrics']['warning']
+
+
+def test_report_wording_is_for_users_not_coursework(sample_bytes):
+    analysis = post_csv('/api/process', sample_bytes).json()
+    rep = client.post('/api/insights', json={'analysis': analysis, 'dataset_name': 'Sample'}).json()
+    text = ' '.join(rep['summary'] + rep['trends'] + rep['risks'] + rep['recommendations'])
+    assert 'SDLC' not in text and 'presentation' not in text
+    assert any('student_id is an ID' in r for r in rep['risks'])

@@ -67,13 +67,24 @@ npm run dev
 
 ## Demo Workflow
 
+The one-click demo analyses the sample for you and opens the report. To do it by hand:
+
 1. Create an account.
-2. Upload `database/sample_students.csv`.
-3. Open the dataset and click **Analyze Dataset**.
+2. Upload `database/sample_students.csv`: 400 synthetic learners, made by `database/make_sample.py` (no real people).
+3. Open the dataset and click **Analyze & open report**.
 4. View analytics charts.
-5. Train an ML model using `passed` as the target column.
-6. Generate insights.
-7. Make predictions from the trained model.
+5. Train an ML model using `passed` as the target column. The ML Lab leaves out `student_id` (an ID) and `final_score` (pass/fail is decided from it), and says why.
+6. Make predictions from the trained model.
+
+## Keeping results honest
+
+Dashboards that report a near-perfect model are often fooled by their own data. This one checks for that:
+
+- **ID columns** (one unique value per row) are kept out of correlations, charts and models.
+- **Near-duplicate measures** (|r| ≥ 0.95) are reported as a risk, not as the main finding.
+- **Target leakage**: a feature that gives the answer away (|r| ≥ 0.95 with a numeric target, or a single cut-off that predicts a category 99% of the time) is left out of training. If you pick it yourself it is kept, with a warning.
+
+Tests: `cd python-service && pip install -r requirements.txt pytest httpx && python -m pytest`. CI runs them, plus the web build, on every push.
 
 ## Project Structure
 
