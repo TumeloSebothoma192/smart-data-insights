@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
-import { analysisAPI, insightsAPI } from '../services/api.js';
+import api, { analysisAPI, insightsAPI } from '../services/api.js';
 
 /**
  * /demo: creates a private demo account with the sample dataset already in it, analyses it and
@@ -21,6 +21,7 @@ export default function DemoPage() {
     if (started.current) return;
     started.current = true;
     const t = setTimeout(() => setSlow(true), 3000);
+    api.get('/health/wake').catch(() => {}); // start waking the ML service while the account is made
     (async () => {
       let data;
       try {

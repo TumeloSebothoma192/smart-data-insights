@@ -6,6 +6,17 @@
 
 ![Smart Data Insights landing page](client/public/og-image.jpg)
 
+## At a glance
+
+| | |
+|---|---|
+| **Who it's for** | People with a spreadsheet and a question but no data scientist: a teacher with class marks, a small business with a sales export |
+| **The problem** | Most dashboard tools chart your data, but none tell you when a model is fooling you with an ID column or a feature that already contains the answer |
+| **What I built** | All of it, solo: React dashboard, Node API, Python analysis and ML service, deployment |
+| **Result so far** | Live one-click demo that opens a finished report; ID and leakage checks keep scores honest; tests in CI |
+| **Next** | Plain-language reasons for each prediction, cross-validated scores, an at-risk learner report |
+| **60-second walkthrough** | _Coming soon: add the video link here_ |
+
 A full-stack data science dashboard. Upload a CSV, Excel or JSON file and it:
 
 - **Cleans and types** the columns (Python + Pandas)

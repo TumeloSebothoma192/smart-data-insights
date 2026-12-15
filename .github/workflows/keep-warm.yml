@@ -1,0 +1,18 @@
+name: Keep demo warm
+
+# Free Render services sleep after 15 minutes idle, and the first visitor waits up to a minute.
+# This keeps only the API awake on weekdays 07:00-19:00 SAST (~264 of Render's 750 free hours a
+# month, shared with every other free service on the account). The ML service is woken when a
+# visitor opens /demo. GitHub may delay scheduled runs: best effort only.
+# Turn off by deleting this file or disabling the workflow in the Actions tab.
+on:
+  schedule:
+    - cron: '*/10 5-16 * * 1-5'   # every 10 min, 07:00-18:59 SAST, Monday to Friday
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -m 90 -o /dev/null -w "api: %{http_code} in %{time_total}s\n" https://smart-insights-api.onrender.com/api/health || true
