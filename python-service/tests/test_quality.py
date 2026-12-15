@@ -129,3 +129,11 @@ def test_prediction_explains_itself_and_fills_blanks_with_typical_values(sample_
     assert any('assignments_avg is 30' in r for r in weak['reasons'])
     typical = client.post('/api/predict', json={**base, 'input_data': {}}).json()
     assert typical['prediction'] == 'yes'  # an all-typical learner passes; blanks are not zeros
+
+
+def test_category_trend_reads_as_a_sentence(sample_bytes):
+    analysis = post_csv('/api/process', sample_bytes).json()
+    rep = client.post('/api/insights', json={'analysis': analysis, 'dataset_name': 'Sample'}).json()
+    line = next(t for t in rep['trends'] if 'have the highest average' in t)
+    assert line.startswith('Rows where ') and ' is "' in line and 'final_score' in line
+    assert 'leads with' not in ' '.join(rep['trends'])

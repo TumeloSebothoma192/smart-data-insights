@@ -14,6 +14,22 @@ def _plain(text: Any) -> str:
     return str(text).replace('**', '')
 
 
+def _number(v):
+    return f"{v:,.1f}".rstrip('0').rstrip('.') if isinstance(v, float) else f"{v:,}"
+
+
+def _category_trend(chart, best):
+    """One readable line about the leading group, for any column names."""
+    col, name, value = chart['category_column'], best['name'], best.get('value')
+    if not isinstance(value, (int, float)):
+        return f'In {col}, the largest group is "{name}".'
+    if chart.get('mode') == 'count':
+        return f'In {col}, the largest group is "{name}" with {_number(value)} records.'
+    measure = chart.get('metric_column')
+    kind = 'total' if chart.get('mode') == 'sum' else 'average'
+    return f'Rows where {col} is "{name}" have the highest {kind} {measure}: {_number(value)}.'
+
+
 @router.post('/insights')
 async def generate(req: InsightsRequest):
     analysis = req.analysis
@@ -58,8 +74,7 @@ async def generate(req: InsightsRequest):
         top = category_metrics[0]
         if top.get('points'):
             best = top['points'][0]
-            label = 'records' if top.get('mode') == 'count' else f"{'total' if top.get('mode') == 'sum' else 'average'} {top.get('metric_column')}"
-            trends.append(f"By {top['category_column']}, {best['name']} leads with {best['value']:,} {label}." if isinstance(best['value'], (int, float)) else f"By {top['category_column']}, {best['name']} leads.")
+            trends.append(_category_trend(top, best))
 
     if correlation.get('columns') and correlation.get('matrix'):
         cols_list = correlation['columns']
