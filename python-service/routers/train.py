@@ -16,6 +16,63 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from services.data_loader import UnreadableFile, clean_dataframe, is_text, load_dataframe
 from services.quality import id_columns, leakage_features
+from services.explain import concern_class, encode, reasons, reference_values
+from sklearn.base import clone
+from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict, cross_val_score
+
+CV_MAX_ROWS = 5_000
+WATCH_LIST_SIZE = 10
+
+
+def cross_validate(model, Xs, y, problem):
+    """Average score over 5 different train/test splits: one split on a small file can be luck."""
+    n = len(y)
+    if n < 30:
+        return {}
+    idx = np.random.default_rng(42).choice(n, CV_MAX_ROWS, replace=False) if n > CV_MAX_ROWS else np.arange(n)
+    Xc, yc = Xs[idx], np.asarray(y)[idx]
+    if problem == 'classification':
+        smallest = int(pd.Series(yc).value_counts().min())
+        if smallest < 2:
+            return {}
+        cv = StratifiedKFold(n_splits=min(5, smallest), shuffle=True, random_state=42)
+        scores = cross_val_score(clone(model), Xc, yc, cv=cv, scoring='accuracy')
+        return {'cv_accuracy_mean': round(float(scores.mean()), 4), 'cv_accuracy_std': round(float(scores.std()), 4), 'cv_folds': len(scores)}
+    cv = KFold(n_splits=5, shuffle=True, random_state=42)
+    scores = cross_val_score(clone(model), Xc, yc, cv=cv, scoring='r2')
+    return {'cv_r2_mean': round(float(scores.mean()), 4), 'cv_r2_std': round(float(scores.std()), 4), 'cv_folds': len(scores)}
+
+
+def watch_list(bundle, df, Xs, y, te, feats, ids):
+    """Rows most likely to end in the rarer outcome, scored by models that never saw them."""
+    model = bundle['model']
+    if not hasattr(model, 'predict_proba') or len(df) < 20 or len(df) > CV_MAX_ROWS:
+        return None
+    labels = pd.Series(te.inverse_transform(y) if te is not None else y).astype(str)
+    concern = concern_class(labels)
+    classes = [str(c) for c in (te.classes_ if te is not None else model.classes_)]
+    k = classes.index(concern)
+    smallest = int(labels.value_counts().min())
+    if smallest < 2:
+        return None
+    cv = StratifiedKFold(n_splits=min(5, smallest), shuffle=True, random_state=42)
+    proba = cross_val_predict(clone(model), Xs, y, cv=cv, method='predict_proba')[:, k]
+    order = np.argsort(-proba)[:WATCH_LIST_SIZE]
+    id_col = ids[0] if ids else None
+    rows = []
+    for i in order:
+        raw = {c: (None if pd.isna(df.iloc[i][c]) else df.iloc[i][c]) for c in feats}
+        raw = {c: (v.item() if hasattr(v, 'item') else v) for c, v in raw.items()}
+        X_row = encode(bundle, [raw])
+        why = reasons(bundle, raw, X_row, class_index=k, label=concern, top=2)
+        rows.append({
+            'row': (str(df.iloc[i][id_col]) if id_col else f'Row {int(i) + 1}'),
+            'chance': round(float(proba[i]), 3),
+            'actual': labels.iloc[i],
+            'reasons': [r['text'] for r in why],
+        })
+    return {'outcome': concern, 'id_column': id_col, 'rows': rows,
+            'note': 'Each chance comes from a model that did not see that row while training.'}
 
 router = APIRouter()
 MODELS_DIR = 'saved_models'
@@ -120,6 +177,8 @@ def train_model(
         scaler = StandardScaler()
         Xs = scaler.fit_transform(X)
         metrics = {}
+        reference = reference_values(df, X, feats)
+        watch = None
 
         if problem == 'clustering':
             k = max(2, min(5, len(df) // 5 or 2))
@@ -139,6 +198,7 @@ def train_model(
             model.fit(Xtr, ytr)
             yp = model.predict(Xte)
             metrics = {'accuracy': round(float(accuracy_score(yte, yp)), 4), 'test_samples': len(yte), 'train_samples': len(ytr)}
+            metrics.update(cross_validate(model, Xs, y, 'classification'))
             if hasattr(model, 'feature_importances_'):
                 metrics['feature_importances'] = {feats[i]: round(float(v), 4) for i, v in enumerate(model.feature_importances_)}
         else:
@@ -158,6 +218,7 @@ def train_model(
                 'test_samples': len(yte),
                 'train_samples': len(ytr),
             }
+            metrics.update(cross_validate(model, Xs, y, 'regression'))
             if hasattr(model, 'feature_importances_'):
                 metrics['feature_importances'] = {feats[i]: round(float(v), 4) for i, v in enumerate(model.feature_importances_)}
 
@@ -172,12 +233,15 @@ def train_model(
             metrics['excluded_features'] = [{'column': c, 'reason': r, 'used': c in feats} for c, r in excluded.items()]
             if chosen and any(c in feats for c in excluded):
                 metrics['warning'] = 'Some chosen features give the answer away (see below), so this score is likely too good to be true.'
+        bundle = {'model': model, 'scaler': scaler, 'encoders': enc, 'target_encoder': te, 'feature_columns': feats,
+                  'problem_type': problem, 'reference': reference}
+        if problem == 'classification':
+            watch = watch_list(bundle, df, Xs, y, te, feats, [c for c in id_columns(df) if c != target])
         model_id = f'{uuid.uuid4()}.joblib'
-        joblib.dump(
-            {'model': model, 'scaler': scaler, 'encoders': enc, 'target_encoder': te, 'feature_columns': feats, 'problem_type': problem},
-            os.path.join(MODELS_DIR, model_id),
-        )
+        joblib.dump(bundle, os.path.join(MODELS_DIR, model_id))
         # Only the file name is returned; /predict resolves it inside MODELS_DIR.
+        if watch:
+            metrics['watch_list'] = watch
         return {'success': True, 'algorithm': algo, 'problem_type': problem, 'feature_columns': feats,
                 'target_column': target, 'metrics': metrics, 'model_path': model_id}
     except HTTPException:
